@@ -1,0 +1,27 @@
+id: ambient_labs:ambient_light_stats
+version: 1.0.0
+name: Ambient Light Stats
+description: Reads an ambient light sensor and asks a support container for statistics over windows of readings. Test brick with a container.
+category: miscellaneous
+author: Dario Sammaruga
+author_handle: dsammaruga
+brick_repo: https://github.com/dsammaruga/ambient-light-stats-brick
+license: MPL-2.0
+min_app_cli: 0.14.0
+icon: 📊
+supported_boards: [unoq, ventunoq]
+variables:
+  - name: STATS_WINDOW
+    description: Number of readings sent to the stats service at a time
+    default_value: "5"
+  - name: STATS_DELAY_MS
+    description: Artificial processing time of the stats service for every window, in milliseconds
+    default_value: "0"
+  - name: STATS_HOST
+    description: Host of the stats service; the default is the container bundled with the brick
+    default_value: "ambient-light-stats"
+    hidden: true
+  - name: STATS_PORT
+    description: Port of the stats service
+    default_value: "8080"
+    hidden: true

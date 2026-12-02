@@ -1,0 +1,9 @@
+name: Ambient Light Stats basic
+description: Prints the statistics the Ambient Light Stats brick gets from its support container, then tries a slow and a failing request.
+icon: 📊
+ports: []
+bricks:
+- ambient_labs:ambient_light_stats:
+    variables:
+      STATS_WINDOW: "5"
+      STATS_DELAY_MS: "200"

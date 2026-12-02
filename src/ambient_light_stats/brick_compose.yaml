@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: Copyright (C) Arduino s.r.l. and/or its affiliated companies
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Support container of the brick: a small HTTP service that computes statistics
+# over a window of readings. It is the official Python image, pinned by digest
+# (multi-arch index of python:3.13-alpine) as the App Bricks registry requires,
+# running the script below: there is no custom image to build. The service is
+# reached by the app container through the app network, at
+# http://ambient-light-stats:8080, and is not published on the board.
+#
+#   GET  /health  -> {"status": "ok"}
+#   POST /stats   {"values": [..], "delay_ms": 0, "fail": false}
+#                 -> {"count", "min", "max", "mean", "trend", "elapsed_ms", "served"}
+#
+# "delay_ms" makes the service wait before answering and "fail" makes it answer
+# 500, to test slow and failing processing.
+services:
+  ambient-light-stats:
+    image: python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+    command:
+      - python
+      - -u
+      - -c
+      - |
+        import json
+        import time
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        served = 0
+
+        def stats(values):
+            half = len(values) // 2
+            first = sum(values[:half]) / half if half else values[0]
+            second = sum(values[half:]) / (len(values) - half)
+            diff = second - first
+            trend = "rising" if diff > 10 else "falling" if diff < -10 else "steady"
+            return dict(count=len(values), min=min(values), max=max(values),
+                        mean=round(sum(values) / len(values), 1), trend=trend)
+
+        class Handler(BaseHTTPRequestHandler):
+            def answer(self, code, body):
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                if self.path == "/health":
+                    self.answer(200, dict(status="ok", served=served))
+                else:
+                    self.answer(404, dict(error="not found"))
+
+            def do_POST(self):
+                global served
+                if self.path != "/stats":
+                    return self.answer(404, dict(error="not found"))
+                started = time.monotonic()
+                try:
+                    request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                    values = [float(v) for v in request["values"]]
+                    if not values:
+                        raise ValueError("values is empty")
+                    delay_ms = min(max(float(request.get("delay_ms", 0)), 0), 30000)
+                except (KeyError, TypeError, ValueError) as e:
+                    return self.answer(400, dict(error="bad request: " + str(e)))
+                time.sleep(delay_ms / 1000)
+                if request.get("fail"):
+                    return self.answer(500, dict(error="processing failed on request"))
+                served += 1
+                result = stats(values)
+                result.update(elapsed_ms=round((time.monotonic() - started) * 1000), served=served)
+                print("stats", result, flush=True)
+                self.answer(200, result)
+
+            def log_message(self, *args):
+                pass
+
+        print("ambient-light-stats listening on 8080", flush=True)
+        ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=2)"]
+      interval: 5s
+      start_period: 5s
+      timeout: 3s
+      retries: 5
