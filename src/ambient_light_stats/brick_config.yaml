@@ -1,5 +1,5 @@
 id: ambient_labs:ambient_light_stats
-version: 1.0.0
+version: 1.0.1
 name: Ambient Light Stats
 description: Reads an ambient light sensor and asks a support container for statistics over windows of readings. Test brick with a container.
 category: miscellaneous
