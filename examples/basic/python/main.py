@@ -6,7 +6,7 @@ import threading
 import time
 
 from arduino.app_utils import App
-from ambient_light_stats import AmbientLightStats, StatsServiceError
+from ambient_labs.ambient_light_stats import AmbientLightStats, StatsServiceError
 
 
 def on_stats(stats):

@@ -5,15 +5,15 @@
 # Release workflow for an App Lab brick repository.
 #
 # Publish a release on GitHub (from the UI, or `gh release create <tag>`): this
-# workflow builds the zip of the release layout at the tag (src/<brick_name>/,
+# workflow builds the zip of the release layout at the tag (src/<namespace>/<brick_name>/,
 # examples/, docs/API.md and LICENSE: the rest of the repository stays out), checks it with the
 # same rules the registry bot applies to a submission (layout: one brick module
-# in src/<brick_name>/ with its README.md, LICENSE, examples/<example>/ apps;
-# brick_config.yaml fields; images of brick_compose.yaml and of its board
+# in src/<namespace>/<brick_name>/ with its README.md, examples/<example>/ apps;
+# brick_config.yaml fields; license OSI approved; images of brick_compose.yaml and of its board
 # variants brick_compose.<board>.yaml pinned by digest;
 # tag = version, brick_repo = this repository), attaches it to the
 # release, and appends to the release notes a link that opens the submission
-# form of the Arduino App Brick registry already filled in: issue title (the
+# form of the Arduino Brick Registry already filled in: issue title (the
 # brick `name`), zip URL and SHA-256. A zip that would be rejected by the
 # registry fails here, before the release carries it, and the release notes say
 # so with a link to the run.
@@ -52,7 +52,7 @@ jobs:
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           {
             printf '%s\n\n---\n\n' "$NOTES"
-            printf '⏳ **Preparing this release for the Arduino® App Brick registry.** The zip of the brick and the submission link will be here in about a minute ([progress](%s)).\n' "$run_url"
+            printf '⏳ **Preparing this release for the Arduino Brick Registry.** The zip of the brick and the submission link will be here in about a minute ([progress](%s)).\n' "$run_url"
           } > "$RUNNER_TEMP/notes.md"
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
 
@@ -73,7 +73,7 @@ jobs:
         run: |
           mkdir -p dist
           # Only what the registry accepts in a release zip, at the zip root:
-          # src/<name>/, examples/, docs/API.md and LICENSE, as they are at the
+          # src/<namespace>/<name>/, examples/, docs/API.md and LICENSE, as they are at the
           # tag. The rest of the repository (README.md, .github/, tests, tools,
           # ...) stays out: the zip is what App Lab extracts on the board.
           paths=()
@@ -86,18 +86,17 @@ jobs:
           git archive --format=zip -o dist/brick.zip "$TAG" -- "${paths[@]}"
 
       # Mirror of the checks in .github/scripts/submit.py of the registry
-      # (inspect_zip, read_config and read_compose). Keep the two in sync.
+      # (inspect_zip, read_config, check_license and read_compose). Keep the two in sync.
       - name: Check the zip as the registry bot will
         id: brick
         run: |
           python - dist/brick.zip "$TAG" <<'PY'
-          import keyword, re, sys, zipfile
+          import json, keyword, os, re, sys, urllib.error, urllib.request, zipfile
           from pathlib import Path
           import yaml
 
           zip_path, tag = Path(sys.argv[1]), sys.argv[2]
           REQUIRED_BRICK_FILES = ("__init__.py", "brick_config.yaml", "README.md")
-          REQUIRED_REPO_FILES = ("LICENSE",)
           REQUIRED_EXAMPLE_FILES = ("app.yaml", "python/main.py")
           # the Arduino App specification: app folder name, sketch folder files, runtime folders
           EXAMPLE_NAME_RE = re.compile(r"^[A-Za-z0-9_ -]+$")
@@ -131,18 +130,19 @@ jobs:
               suggestion = f"; for example `{hint}`" if hint != value and NAME_RE.match(hint) and not keyword.iskeyword(hint) else ""
               return f"{what} `{value}` must be {IDENTIFIER_RULE}{suggestion}"
 
-          # an app imports a brick by its name: not the name of a module it already has.
-          # The standard library is the one of this interpreter, the Python of the base image.
-          RESERVED_BRICK_NAMES = ("arduino",)
+          # an app imports a brick as <namespace>.<brick_name>: the namespace is not the name
+          # of a module it already has. The standard library is the one of this interpreter,
+          # the Python of the base image.
+          RESERVED_NAMESPACES = ("arduino",)
 
           def reserved_name_problem(what, value):
               if value in sys.stdlib_module_names:
                   owner = "a module of the Python standard library"
-              elif value in RESERVED_BRICK_NAMES:
+              elif value in RESERVED_NAMESPACES:
                   owner = "the package of the Arduino App framework"
               else:
                   return None
-              return f"{what} `{value}` is the name of {owner}: an app imports a brick by its name, so the two would clash; choose another name"
+              return f"{what} `{value}` is the name of {owner}: an app imports a brick as `<namespace>.<brick_name>`, so the two would clash; choose another namespace"
           HANDLE_RE = re.compile(r"^[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}$")
           SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
 
@@ -189,60 +189,67 @@ jobs:
                       fail(f"executable files are not allowed in the zip: `{name}` (chmod -x and commit)")
                   entries.append((parts, info.is_dir()))
               roots = {p[0] for p, _ in entries}
-              if "src" in roots or "bricks" in roots:
+              if "src" in roots:
                   prefix = ""
               elif len(roots) == 1 and any(len(p) > 1 for p, _ in entries):
                   prefix = next(iter(roots))
               else:
-                  fail("the repository must have a `src/<brick_name>/` folder at its root")
+                  fail("the repository must have a `src/<namespace>/<brick_name>/` folder at its root")
               rel = [(p[1:] if prefix else p, d) for p, d in entries]
               rel = [(p, d) for p, d in rel if p]
               files = ["/".join(p) for p, d in rel if not d]
               if not any(p[0] == "src" for p, _ in rel):
-                  if any(p[0] == "bricks" for p, _ in rel):
-                      fail("old layout with the brick in `bricks/<brick_name>/`: move the module to `src/<brick_name>/` (its README.md with it) and its examples to `examples/` at the repository root, next to `LICENSE`")
-                  fail("no `src/<brick_name>/` folder found")
+                  fail("no `src/<namespace>/<brick_name>/` folder found")
               loose = sorted("/".join(p) for p, d in rel if p[0] == "src" and len(p) == 2 and not d)
               if loose:
-                  fail("`src/` must contain only the brick folder, found the file(s): " + ", ".join(loose))
-              brick_names = {p[1] for p, _ in rel if len(p) > 1 and p[0] == "src"}
-              if len(brick_names) > 1:
-                  fail("`src/` must contain exactly one brick folder, found: " + ", ".join(sorted(brick_names)))
-              brick = next(iter(brick_names))
-              problem = identifier_problem("the brick folder", brick) or reserved_name_problem("the brick folder", brick)
+                  fail("`src/` must contain only the namespace folder, found the file(s): " + ", ".join(loose))
+              namespaces = {p[1] for p, _ in rel if len(p) > 1 and p[0] == "src"}
+              if len(namespaces) > 1:
+                  fail("`src/` must contain exactly one namespace folder, found: " + ", ".join(sorted(namespaces)))
+              namespace = next(iter(namespaces))
+              problem = identifier_problem("the namespace folder", namespace) or reserved_name_problem("the namespace folder", namespace)
               if problem:
-                  fail(f"{problem} (`src/{brick}/`)")
+                  fail(f"{problem} (`src/{namespace}/`)")
+              loose = sorted("/".join(p) for p, d in rel if p[0] == "src" and len(p) == 3 and not d)
+              if loose:
+                  fail(f"`src/{namespace}/` must contain only the brick folder, found the file(s): " + ", ".join(loose) + ". The brick module goes in `src/<namespace>/<brick_name>/`, the two parts of the `id`")
+              brick_names = {p[2] for p, _ in rel if len(p) > 2 and p[0] == "src"}
+              if not brick_names:
+                  fail(f"no brick folder found in `src/{namespace}/`: the brick module goes in `src/<namespace>/<brick_name>/`, the two parts of the `id`")
+              if len(brick_names) > 1:
+                  fail(f"`src/{namespace}/` must contain exactly one brick folder, found: " + ", ".join(sorted(brick_names)))
+              brick = next(iter(brick_names))
+              brick_rel = f"src/{namespace}/{brick}"
+              problem = identifier_problem("the brick folder", brick)
+              if problem:
+                  fail(f"{problem} (`{brick_rel}/`)")
               for required in REQUIRED_BRICK_FILES:
-                  if f"src/{brick}/{required}" not in files:
-                      moved = f": the brick documentation moved from `docs/README.md` to `src/{brick}/README.md`" if required == "README.md" and "docs/README.md" in files else ""
-                      fail(f"`src/{brick}/{required}` is missing{moved}")
-              if any(p[:3] == ["src", brick, "examples"] for p, _ in rel):
-                  fail(f"`src/{brick}/examples/` is not part of the module: move `examples/` to the repository root, next to `src/`")
-              for required in REQUIRED_REPO_FILES:
-                  if required not in files:
-                      fail(f"`{required}` is missing")
+                  if f"{brick_rel}/{required}" not in files:
+                      fail(f"`{brick_rel}/{required}` is missing")
+              if any(p[:4] == ["src", namespace, brick, "examples"] for p, _ in rel):
+                  fail(f"`{brick_rel}/examples/` is not part of the module: move `examples/` to the repository root, next to `src/`")
               misnamed = sorted(f for f in files if f.lower() == "docs/api.md" and f != "docs/API.md")
               if misnamed:
                   fail(f"`{misnamed[0]}` must be named `docs/API.md`, with this exact case: App Lab reads the API documentation from that path and file names are case-sensitive on the board")
               extra = set()
               for f in files:
-                  if f in REQUIRED_REPO_FILES or f == "docs/API.md" or f.startswith((f"src/{brick}/", "examples/")):
+                  if f in ("LICENSE", "docs/API.md") or f.startswith((f"{brick_rel}/", "examples/")):
                       continue
                   top, _, rest = f.partition("/")
                   extra.add(f if not rest or top == "docs" else f"{top}/")
               if extra:
-                  fail("the zip holds files outside the release layout: " + ", ".join(f"`{e}`" for e in sorted(extra)) + ". A release zip holds only `src/<brick_name>/`, `examples/`, `docs/API.md` and `LICENSE`: build it with the release workflow of the registry (`templates/release.yml`), which leaves the rest of the repository out")
+                  fail("the zip holds files outside the release layout: " + ", ".join(f"`{e}`" for e in sorted(extra)) + ". A release zip holds only `src/<namespace>/<brick_name>/`, `examples/`, `docs/API.md` and `LICENSE`: build it with the release workflow of the registry (`templates/release.yml`), which leaves the rest of the repository out")
               examples = sorted({p[1] for p, _ in rel if len(p) > 2 and p[0] == "examples"})
               for example in examples:
                   problem = example_problem(example, files)
                   if problem:
                       fail(problem)
-              config_text = zf.read(f"{prefix + '/' if prefix else ''}src/{brick}/brick_config.yaml").decode("utf-8")
+              config_text = zf.read(f"{prefix + '/' if prefix else ''}{brick_rel}/brick_config.yaml").decode("utf-8")
               # brick_compose.yaml, then the board variants brick_compose.<board>.yaml that
               # arduino-app-cli runs instead of it on that board: all checked the same way
-              compose_base = f"src/{brick}/brick_compose.yaml"
+              compose_base = f"{brick_rel}/brick_compose.yaml"
               compose_rels = ([compose_base] if compose_base in files else []) + sorted(
-                  f for f in files if re.match(rf"^src/{brick}/brick_compose\.[^/]+\.yaml$", f))
+                  f for f in files if re.match(rf"^{brick_rel}/brick_compose\.[^/]+\.yaml$", f))
               compose_texts = {r: zf.read(f"{prefix + '/' if prefix else ''}{r}").decode("utf-8") for r in compose_rels}
 
           # --- brick_config.yaml, as the bot reads it
@@ -252,20 +259,25 @@ jobs:
               fail(f"`brick_config.yaml` cannot be parsed: {e}")
           if not isinstance(cfg, dict):
               fail("`brick_config.yaml` must be a YAML mapping")
-          missing = [k for k in ("id", "version", "name", "description", "author", "author_handle", "brick_repo") if not str(cfg.get(k) or "").strip()]
+          missing = [k for k in ("id", "version", "name", "description", "author", "author_handle", "brick_repo", "license") if not str(cfg.get(k) or "").strip()]
           if missing:
               fail("`brick_config.yaml` is missing required fields: " + ", ".join(f"`{k}`" for k in missing))
           brick_id = str(cfg["id"]).strip()
           if brick_id.count(":") != 1:
               fail(f"`id: {brick_id}` must have the form `<namespace>:<brick_name>`")
           ns, name = brick_id.split(":")
-          problem = identifier_problem("namespace", ns) or identifier_problem("brick name", name) or reserved_name_problem("brick name", name)
+          problem = identifier_problem("namespace", ns) or identifier_problem("brick name", name)
           if problem:
               fail(problem)
           if ns == "arduino":
               fail("the `arduino` namespace is reserved")
+          problem = reserved_name_problem("namespace", ns)
+          if problem:
+              fail(problem)
+          if ns != namespace:
+              fail(f"namespace `{ns}` in the id does not match the folder `src/{namespace}/`: the brick module goes in `src/<namespace>/<brick_name>/`, the two parts of the `id`")
           if name != brick:
-              fail(f"brick name `{name}` in the id does not match the folder `src/{brick}/`: folder name, brick name and Python module must coincide")
+              fail(f"brick name `{name}` in the id does not match the folder `{brick_rel}/`: the brick module goes in `src/<namespace>/<brick_name>/`, the two parts of the `id`")
           handle = str(cfg["author_handle"]).strip().lstrip("@")
           if not HANDLE_RE.match(handle):
               fail(f"`author_handle: {handle}` is not a GitHub login")
@@ -279,8 +291,36 @@ jobs:
               fail("`variables` must be a list and every variable needs `name` and `description`")
           if cfg.get("min_app_cli") is not None and not SEMVER_RE.match(str(cfg["min_app_cli"])):
               fail(f"`min_app_cli: {cfg['min_app_cli']}` is not a semantic version")
-          if cfg.get("license") is not None and not str(cfg["license"]).strip():
-              fail("`license` is present but empty; use an SPDX identifier such as `MIT` or `MPL-2.0`")
+          # --- license: one SPDX identifier, OSI approved. The bot also compares it with the
+          # brick_config.yaml of the repository at the tag, which is where this zip comes from
+          LICENSE_DOCS = "see `docs/brick-repository.md#license` in the registry"
+
+          def fetch_json(url):
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "app-bricks-release"}), timeout=60) as resp:
+                      return json.load(resp)
+              except urllib.error.HTTPError as e:
+                  if e.code == 404:
+                      return None
+                  fail(f"{url} answered HTTP {e.code}: run the workflow again")
+              except (urllib.error.URLError, TimeoutError, ValueError) as e:
+                  fail(f"{url} cannot be read ({e}): run the workflow again")
+
+          declared = str(cfg["license"]).strip()
+          spdx = fetch_json("https://raw.githubusercontent.com/spdx/license-list-data/main/json/licenses.json") or {}
+          licenses = {str(e.get("licenseId")): e for e in spdx.get("licenses") or []}
+          if not licenses:
+              fail("the SPDX license list cannot be read: run the workflow again")
+          entry = licenses.get(declared)
+          if entry is None:
+              same = next((k for k in licenses if k.lower() == declared.lower()), None)
+              hint = f": write it as `{same}`" if same else ", such as `MIT` or `MPL-2.0`; an expression of several is not accepted"
+              fail(f"`license: {declared}` is not an SPDX identifier{hint} ({LICENSE_DOCS})")
+          if entry.get("isDeprecatedLicenseId"):
+              current = [f"`{k}`" for k in (f"{declared}-only", f"{declared}-or-later") if k in licenses]
+              fail(f"`license: {declared}` is a deprecated SPDX identifier" + (": use " + " or ".join(current) if current else "") + f" ({LICENSE_DOCS})")
+          if not entry.get("isOsiApproved"):
+              fail(f"`license: {declared}` is not approved by the Open Source Initiative: a brick is published under an OSI approved license ({LICENSE_DOCS})")
           for key in ("supported_boards", "requires_services", "ai_frameworks_compatibility"):
               v = cfg.get(key)
               if v is not None and (not isinstance(v, list) or not v or not all(isinstance(x, str) and x.strip() for x in v)):
@@ -359,7 +399,7 @@ jobs:
               fail(f"`brick_repo: {cfg['brick_repo']}` is not this repository: set it to `{here}`")
 
           api = "docs/API.md" if "docs/API.md" in files else "no docs/API.md"
-          print(f"ok: {brick_id} {version}, {len(files)} files, module src/{brick}/, {api}, examples: {', '.join(examples) or 'none'}, containers: {', '.join(containers) or 'none'}")
+          print(f"ok: {brick_id} {version}, {len(files)} files, module {brick_rel}/, {api}, examples: {', '.join(examples) or 'none'}, containers: {', '.join(containers) or 'none'}")
           import os
           # display name on one line: it becomes the prefilled issue title
           display_name = " ".join(str(cfg["name"]).split())
@@ -399,7 +439,7 @@ jobs:
           form=$(python3 -c 'import sys, urllib.parse as u; print("https://github.com/" + sys.argv[1] + "/issues/new?" + u.urlencode({"template": "submit-brick.yml", "title": sys.argv[2], "zip-url": sys.argv[3], "sha256": sys.argv[4]}, quote_via=u.quote))' "$REGISTRY" "$DISPLAY_NAME" "$url" "$SHA")
           {
             printf '%s\n\n---\n\n' "$NOTES"
-            printf '[Click here to submit this release to Arduino® App Brick registry](%s)\n' "$form"
+            printf '[Click here to submit this release to Arduino Brick Registry](%s)\n' "$form"
           } > "$RUNNER_TEMP/notes.md"
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
           echo "zip: $url"
@@ -413,7 +453,7 @@ jobs:
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           {
             printf '%s\n\n---\n\n' "$NOTES"
-            printf '## ⚠️ Release not submittable to the Arduino® App Brick registry\n\n'
+            printf '## ⚠️ Release not submittable to the Arduino Brick Registry\n\n'
             printf 'The release workflow failed, so this release has no zip to submit. The reason is in [the workflow run](%s): fix the repository and publish a new release.\n' "$run_url"
           } > "$RUNNER_TEMP/notes.md"
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"

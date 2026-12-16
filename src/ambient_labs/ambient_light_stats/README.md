@@ -20,7 +20,7 @@ The Ambient Light Stats Brick allows you to:
 
 ```python
 from arduino.app_utils import App
-from ambient_light_stats import AmbientLightStats
+from ambient_labs.ambient_light_stats import AmbientLightStats
 
 def on_stats(stats):
     print(f"{stats['count']} readings: mean {stats['mean']} lux, {stats['trend']}")

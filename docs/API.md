@@ -1,6 +1,6 @@
 # Ambient Light Stats API
 
-`from ambient_light_stats import AmbientLightStats, StatsServiceError`
+`from ambient_labs.ambient_light_stats import AmbientLightStats, StatsServiceError`
 
 ## `Stats`
 

@@ -1,5 +1,5 @@
 id: ambient_labs:ambient_light_stats
-version: 1.0.1
+version: 2.0.0
 name: Ambient Light Stats
 description: Reads an ambient light sensor and asks a support container for statistics over windows of readings. Test brick with a container.
 category: miscellaneous
@@ -7,7 +7,7 @@ author: Dario Sammaruga
 author_handle: dsammaruga
 brick_repo: https://github.com/dsammaruga/ambient-light-stats-brick
 license: MPL-2.0
-min_app_cli: 0.14.0
+min_app_cli: 0.15.0
 icon: 📊
 supported_boards: [unoq, ventunoq]
 variables:
